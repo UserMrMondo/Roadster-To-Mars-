@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mission to Mars: Floating Void</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 0 5px #00d0ff;
+            pointer-events: none;
+        }
+
+        #menu, #gameOverMenu, #winMenu {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 50px;
+            margin: 0 0 20px 0;
+            text-transform: uppercase;
+            letter-spacing: 5px;
+            text-shadow: 0 0 20px #d00; 
+        }
+
+        .controls {
+            margin-bottom: 30px;
+            font-size: 18px;
+            color: #aaa;
+        }
+
+        .key {
+            display: inline-block;
+            background: #222;
+            border: 1px solid #00d0ff;
+            padding: 5px 10px;
+            border-radius: 5px;
+            margin: 0 5px;
+            font-weight: bold;
+            color: #fff;
+        }
+
+        button {
+            background: #d00; 
+            border: none;
+            padding: 15px 40px;
+            font-size: 24px;
+            font-weight: bold;
+            cursor: pointer;
+            color: #fff;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            background: #f33;
+            box-shadow: 0 0 20px #f33;
+        }
+
+        .hidden { display: none !important; }
+
+        #winMenu h1 {
+            color: #0f0;
+            text-shadow: 0 0 20px #0f0;
+        }
+        #winMenu button {
+            background: #0f0;
+            color: #000;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">DISTANCE TO MARS: <span id="score">100%</span></div>
+
+    <div id="menu">
+        <h1>Mission To Mars</h1>
+        <div class="controls">
+            Jump across floating space debris.<br><br>
+            <span class="key">←</span> <span class="key">→</span> Move<br>
+            <span class="key">↑</span> Jump<br>
+            <span class="key">↓</span> Drop
+        </div>
+        <button onclick="startGame()">LAUNCH</button>
+    </div>
+
+    <div id="gameOverMenu" class="hidden">
+        <h1 style="color:red">LOST IN VOID</h1>
+        <p style="font-size:30px;">The Tesla drifted into the abyss.</p>
+        <button onclick="startGame()">RETRY MISSION</button>
+    </div>
+
+    <div id="winMenu" class="hidden">
+        <h1>MARS REACHED!</h1>
+        <p style="font-size:30px;">Successful landing.</p>
+        <button onclick="startGame()">PLAY AGAIN</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- Game Settings ---
+    let width, height;
+    let gameRunning = false;
+    let score = 0; 
+    
+    // Physics
+    const GRAVITY = 0.6;
+    const FRICTION = 0.8;
+    const MOVE_SPEED = 1.5;
+    const MAX_SPEED = 8;
+    const JUMP_FORCE = -14;
+    
+    // Input State
+    const keys = {
+        ArrowUp: false,
+        ArrowDown: false,
+        ArrowLeft: false,
+        ArrowRight: false
+    };
+
+    // Player (Tesla)
+    const player = {
+        x: 100,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        width: 50,
+        height: 30,
+        grounded: false,
+        dead: false,
+        facingRight: true
+    };
+
+    // Level Data
+    let platforms = [];
+    let particles = [];
+    let stars = [];
+    let cameraX = 0;
+    const TOTAL_LEVEL_WIDTH = 9000;
+
+    // --- STATIC LEVEL DATA ---
+    const STATIC_LEVEL = [
+        // Start (Launchpad)
+        { type: 'ground', x: -100, y: 0, w: 1500, h: 500 },
+        
+        // Floating Debris 1
+        { type: 'asteroid', x: 1300, y: 0, w: 40, h: 40 },
+        { type: 'asteroid', x: 1450, y: 0, w: 40, h: 40 },
+        { type: 'ground', x: 1700, y: 0, w: 800, h: 500 },
+
+        // The Hill (Steps)
+        { type: 'ground', x: 2600, y: -100, w: 400, h: 600 },
+        { type: 'ground', x: 3100, y: -200, w: 400, h: 700 },
+        
+        // Floating Hazards (Satellites)
+        { type: 'satellite', x: 2700, y: -300, w: 40, h: 40 },
+        { type: 'satellite', x: 3200, y: -280, w: 40, h: 40 },
+
+        // Drop Down
+        { type: 'ground', x: 3600, y: 0, w: 1000, h: 500 },
+
+        // The Void Gap
+        { type: 'ground', x: 4800, y: 0, w: 1200, h: 500 },
+        { type: 'asteroid', x: 5000, y: 0, w: 50, h: 50 },
+        { type: 'asteroid', x: 5150, y: 0, w: 50, h: 50 },
+
+        // Stairway to Mars
+        { type: 'ground', x: 6200, y: -100, w: 300, h: 600 },
+        { type: 'ground', x: 6600, y: -200, w: 300, h: 700 },
+        { type: 'ground', x: 7000, y: -300, w: 300, h: 800 },
+
+        // Debris Field
+        { type: 'satellite', x: 6700, y: -350, w: 30, h: 30 },
+        { type: 'satellite', x: 7100, y: -400, w: 30, h: 30 },
+
+        // Final Stretch
+        { type: 'ground', x: 7400, y: -300, w: 1600, h: 800 },
+        { type: 'asteroid', x: 7600, y: -300, w: 60, h: 60 },
+        { type: 'asteroid', x: 7800, y: -300, w: 60, h: 60 },
+        { type: 'asteroid', x: 8000, y: -300, w: 60, h: 60 },
+
+        // MARS (The Goal)
+        { type: 'mars', x: 8800, y: -600, w: 400, h: 400 } 
+    ];
+
+    // --- Initialization ---
+
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+        if (stars.length === 0) {
+            for(let i=0; i<150; i++) {
+                stars.push({
+                    x: Math.random() * 3000,
+                    y: Math.random() * height,
+                    size: Math.random() * 2,
+                    speed: Math.random() * 0.5 + 0.1
+                });
+            }
+        }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    window.addEventListener('keydown', (e) => {
+        if (keys.hasOwnProperty(e.code)) keys[e.code] = true;
+    });
+    window.addEventListener('keyup', (e) => {
+        if (keys.hasOwnProperty(e.code)) keys[e.code] = false;
+    });
+
+    function startGame() {
+        document.getElementById('menu').classList.add('hidden');
+        document.getElementById('gameOverMenu').classList.add('hidden');
+        document.getElementById('gameOverMenu').style.display = 'none'; 
+        document.getElementById('winMenu').classList.add('hidden');
+        document.getElementById('winMenu').style.display = 'none';
+        
+        resetPlayer();
+        loadLevel();
+        
+        gameRunning = true;
+        loop();
+    }
+
+    function resetPlayer() {
+        player.x = 100;
+        player.y = 0;
+        player.vx = 0;
+        player.vy = 0;
+        player.dead = false;
+        player.grounded = false;
+        score = TOTAL_LEVEL_WIDTH;
+        cameraX = 0;
+    }
+
+    function loadLevel() {
+        platforms = JSON.parse(JSON.stringify(STATIC_LEVEL));
+        const baseY = height - 100;
+        platforms.forEach(p => {
+            p.drawY = baseY + p.y;
+        });
+    }
+
+    // --- Physics & Logic ---
+
+    function update() {
+        if (player.dead) return;
+
+        // 1. Controls
+        if (keys.ArrowLeft) {
+            player.vx -= MOVE_SPEED;
+            player.facingRight = false;
+        }
+        if (keys.ArrowRight) {
+            player.vx += MOVE_SPEED;
+            player.facingRight = true;
+        }
+        if (keys.ArrowUp && player.grounded) {
+            player.vy = JUMP_FORCE;
+            player.grounded = false;
+        }
+        if (keys.ArrowDown) {
+            player.vy += 1.5;
+        }
+
+        // 2. Physics
+        player.vx *= FRICTION;
+        player.vy += GRAVITY;
+        player.vx = Math.max(Math.min(player.vx, MAX_SPEED), -MAX_SPEED);
+        player.x += player.vx;
+        player.y += player.vy;
+
+        // 3. Camera
+        const targetCamX = player.x - width / 3;
+        cameraX += (targetCamX - cameraX) * 0.1;
+
+        // 4. Collision
+        player.grounded = false;
+        
+        for (let p of platforms) {
+            const px = player.x;
+            const py = player.y;
+            const pw = player.width;
+            const ph = player.height;
+            const ox = p.x;
+            const oy = p.drawY;
+            const ow = p.w;
+            const oh = p.h;
+
+            if (px < ox + ow && px + pw > ox && py < oy + oh && py + ph > oy) {
+                
+                if (p.type === 'mars') {
+                    winGame();
+                }
+                else if (p.type === 'asteroid' || p.type === 'satellite') {
+                    die();
+                } 
+                else if (p.type === 'ground') {
+                    if (player.vy >= 0 && (py + ph - player.vy) <= oy + 15) {
+                        player.grounded = true;
+                        player.vy = 0;
+                        player.y = oy - ph;
+                    }
+                }
+            }
+        }
+
+        if (player.y > height + 100) {
+            die();
+        }
+
+        // 5. Score (Distance remaining)
+        const remaining = Math.max(0, 9000 - player.x);
+        document.getElementById('score').innerText = Math.floor(remaining) + "m";
+    }
+
+    function die() {
+        if (player.dead) return;
+        player.dead = true;
+        for(let i=0; i<20; i++) {
+            particles.push({
+                x: player.x + player.width/2,
+                y: player.y + player.height/2,
+                vx: (Math.random() - 0.5) * 15,
+                vy: (Math.random() - 0.5) * 15,
+                life: 1.0,
+                color: '#ffaa00'
+            });
+        }
+        setTimeout(() => {
+            gameRunning = false;
+            document.getElementById('gameOverMenu').classList.remove('hidden');
+            document.getElementById('gameOverMenu').style.display = 'flex';
+        }, 800);
+    }
+
+    function winGame() {
+        if (player.dead) return;
+        player.vx *= 0.8;
+        player.vy = 0;
+        gameRunning = false;
+        document.getElementById('winMenu').classList.remove('hidden');
+        document.getElementById('winMenu').style.display = 'flex';
+    }
+
+    // --- Rendering ---
+
+    function draw() {
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, width, height);
+
+        // Stars
+        ctx.fillStyle = '#FFF';
+        for(let s of stars) {
+            let screenX = (s.x - cameraX * s.speed) % (width + 200);
+            if(screenX < -100) screenX += width + 200;
+            ctx.beginPath();
+            ctx.arc(screenX, s.y, s.size, 0, Math.PI*2);
+            ctx.fill();
+        }
+
+        ctx.save();
+        ctx.translate(-cameraX, 0);
+
+        // EARTH
+        drawEarth(-600, -400, 600); 
+
+        // Draw Platforms (Floating Style)
+        for (let p of platforms) {
+            if (p.x + p.w > cameraX && p.x < cameraX + width) {
+                if (p.type === 'ground') {
+                    drawFloatingPlatform(p.x, p.drawY, p.w, p.h);
+                }
+            }
+        }
+
+        // Draw Hazards & Mars
+        for (let p of platforms) {
+            if (p.x + p.w > cameraX && p.x < cameraX + width) {
+                if (p.type === 'asteroid') {
+                    drawAsteroid(p.x, p.drawY, p.w, p.h);
+                } else if (p.type === 'satellite') {
+                    drawSatellite(p.x + p.w/2, p.drawY + p.h/2);
+                } else if (p.type === 'mars') {
+                    drawMars(p.x, p.drawY, p.w, p.h);
+                }
+            }
+        }
+
+        // Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let part = particles[i];
+            part.x += part.vx;
+            part.y += part.vy;
+            part.life -= 0.04;
+            ctx.fillStyle = part.color;
+            ctx.globalAlpha = part.life;
+            ctx.beginPath();
+            ctx.arc(part.x, part.y, 5, 0, Math.PI*2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (part.life <= 0) particles.splice(i, 1);
+        }
+
+        // Draw Player (Tesla)
+        if (!player.dead) {
+            drawTesla(player.x, player.y, player.width, player.height);
+        }
+
+        ctx.restore();
+    }
+
+    // --- Drawing Helpers ---
+
+    function drawFloatingPlatform(x, y, w, h) {
+        // 1. Main Surface (Metal)
+        const surfaceHeight = 20;
+        ctx.fillStyle = '#222';
+        ctx.fillRect(x, y, w, surfaceHeight);
+
+        // 2. Neon Border (Cyan)
+        ctx.strokeStyle = '#00d0ff';
+        ctx.lineWidth = 3;
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#00d0ff';
+        ctx.strokeRect(x, y, w, surfaceHeight);
+        ctx.shadowBlur = 0;
+
+        // 3. Girders (Visual detail underneath to show it's floating)
+        ctx.fillStyle = '#444';
+        // Vertical posts
+        const girderCount = Math.floor(w / 100);
+        const spacing = w / girderCount;
+        for(let i=0; i<=girderCount; i++) {
+            let gx = x + (i * spacing);
+            ctx.fillRect(gx, y + surfaceHeight, 5, 30); // Post
+            
+            // Horizontal braces
+            if (i < girderCount) {
+                ctx.fillRect(gx, y + surfaceHeight + 10, spacing, 5);
+            }
+        }
+    }
+
+    function drawEarth(x, y, radius) {
+        ctx.save();
+        
+        // Atmosphere Glow
+        ctx.shadowBlur = 80;
+        ctx.shadowColor = '#4dabf7';
+        
+        // Water
+        ctx.fillStyle = '#1971c2';
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.shadowBlur = 0; 
+
+        // Land
+        ctx.fillStyle = '#2f9e44';
+        ctx.beginPath();
+        ctx.arc(x - radius*0.3, y - radius*0.2, radius*0.4, 0, Math.PI*2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x + radius*0.4, y + radius*0.3, radius*0.3, 0, Math.PI*2);
+        ctx.fill();
+
+        // Clouds
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+        ctx.beginPath();
+        ctx.arc(x + radius*0.2, y - radius*0.4, radius*0.3, 0, Math.PI*2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x - radius*0.4, y + radius*0.1, radius*0.2, 0, Math.PI*2);
+        ctx.fill();
+
+        ctx.restore();
+    }
+
+    function drawAsteroid(x, y, w, h) {
+        ctx.fillStyle = '#777';
+        ctx.strokeStyle = '#444';
+        ctx.beginPath();
+        ctx.moveTo(x, y + h);
+        ctx.lineTo(x + w*0.3, y + h*0.2);
+        ctx.lineTo(x + w*0.7, y + h*0.4);
+        ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w*0.8, y + h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+
+    function drawSatellite(x, y) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Date.now() / 500);
+        
+        ctx.fillStyle = '#aaa';
+        ctx.fillRect(-15, -5, 30, 10); // Body
+        ctx.fillStyle = '#33f'; // Solar panels
+        ctx.fillRect(-40, -10, 20, 20);
+        ctx.fillRect(20, -10, 20, 20);
+        
+        ctx.restore();
+    }
+
+    function drawMars(x, y, w, h) {
+        // Planet Body
+        ctx.fillStyle = '#c1440e';
+        ctx.beginPath();
+        ctx.arc(x + w/2, y + h/2, w/2, 0, Math.PI*2);
+        ctx.fill();
+
+        // Shading/Craters
+        ctx.fillStyle = '#9c3a0b';
+        ctx.beginPath();
+        ctx.arc(x + w/2 + 20, y + h/2 - 10, 30, 0, Math.PI*2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x + w/2 - 30, y + h/2 + 20, 15, 0, Math.PI*2);
+        ctx.fill();
+        
+        // Glow
+        ctx.shadowBlur = 50;
+        ctx.shadowColor = '#c1440e';
+        ctx.strokeStyle = 'rgba(255,100,100,0.2)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(x + w/2, y + h/2, w/2, 0, Math.PI*2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawTesla(x, y, w, h) {
+        const cx = x + w/2;
+        const cy = y + h/2;
+        
+        ctx.save();
+        if (!player.grounded) {
+             ctx.translate(cx, cy);
+             ctx.rotate((player.vx > 0 ? -0.1 : 0.1) + (player.vy * 0.01));
+             ctx.translate(-cx, -cy);
+        }
+
+        // Car Body (Red Convertible)
+        ctx.fillStyle = '#ff0000';
+        ctx.beginPath();
+        ctx.roundRect(x, y + 10, w, 20, 5); 
+        ctx.fill();
+
+        // Windshield (Blue)
+        ctx.fillStyle = '#add8e6';
+        ctx.beginPath();
+        ctx.moveTo(x + 10, y + 10);
+        ctx.lineTo(x + 15, y - 5);
+        ctx.lineTo(x + w - 15, y - 5);
+        ctx.lineTo(x + w - 20, y + 10);
+        ctx.fill();
+
+        // Wheels (Black)
+        ctx.fillStyle = '#111';
+        ctx.fillRect(x + 5, y + 25, 12, 8);
+        ctx.fillRect(x + w - 17, y + 25, 12, 8);
+
+        // Starman Head
+        ctx.fillStyle = 'white';
+        ctx.beginPath();
+        ctx.arc(x + w/2, y, 5, 0, Math.PI*2);
+        ctx.fill();
+
+        // Thruster flame
+        if (!player.grounded) {
+            ctx.fillStyle = 'orange';
+            ctx.beginPath();
+            ctx.moveTo(x + 10, y + 30);
+            ctx.lineTo(x + w/2, y + 45 + Math.random()*10);
+            ctx.lineTo(x + w - 10, y + 30);
+            ctx.fill();
+        }
+
+        ctx.restore();
+    }
+
+    function loop() {
+        if (!gameRunning) return;
+        update();
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    // Setup
+    resize();
+
+</script>
+</body>
+</html>
